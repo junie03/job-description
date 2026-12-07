@@ -257,7 +257,7 @@ say(f"\n[5] 공출현 네트워크: 기술 {G.number_of_nodes()}개, 연결 {G.n
 say("  NPMI 상위 쌍: " + ", ".join(f"{a}+{b}({v:.2f})" for a, b, v in pairs_df.head(10)[["기술A", "기술B", "NPMI"]].values))
 crows = []
 for i, c in enumerate(comms, 1):
-    mem = sorted(c, key=lambda t: -single[t])
+    mem = sorted(c, key=lambda t: (-single[t], t))  # 빈도가 같으면 이름순(집합 순서는 실행마다 달라짐)
     lead = share.loc[mem, GROUPS].astype(float).mean().idxmax()
     crows.append({"묶음": i, "주 직군": lead, "기술 수": len(mem), "구성 기술(빈도순)": ", ".join(mem)})
     say(f"  묶음{i} [{lead}] " + ", ".join(mem[:12]) + (" …" if len(mem) > 12 else ""))

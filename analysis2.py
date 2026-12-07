@@ -179,7 +179,9 @@ plt.close(fig)
 
 # ---------------- 3. 역량 개념 언급률 ----------------
 for k, rx in CONCEPTS.items():
-    df[k] = df["body"].str.contains(rx, regex=True).astype(int)
+    # pandas 3의 pyarrow 문자열 정규식은 \b를 영문 기준으로만 처리해('cs센터'도 \bcs\b에 걸림) Python re로 판정
+    pat = re.compile(rx)
+    df[k] = df["body"].map(lambda s: int(bool(pat.search(s))))
 rate = df.groupby(["label_ko", "exp_band"])[list(CONCEPTS)].mean().mul(100).round(1)
 rate_all = df.groupby("exp_band")[list(CONCEPTS)].mean().mul(100).round(1).reindex(BANDS)
 rate.to_csv(OUT / "3_concept_rate_group_x_band.csv", encoding="utf-8-sig")
@@ -238,6 +240,26 @@ for k in CONCEPTS:
     say(f"  {k}: 미들 OR {np.exp(mid['coef']):.2f}{star(mid['p'])} (p={mid['p']:.3f}), "
         f"시니어 OR {np.exp(sen['coef']):.2f}{star(sen['p'])} (p={sen['p']:.3f})")
 lr = pd.DataFrame(rows)
+
+
+def holm(p):
+    """Holm 보정 p값 (같은 순서로 반환)."""
+    p = np.asarray(p, dtype=float)
+    order = np.argsort(p)
+    adj = np.empty_like(p)
+    running = 0.0
+    for rank, i in enumerate(order):
+        running = max(running, min(1.0, (len(p) - rank) * p[i]))
+        adj[i] = running
+    return adj
+
+
+# 다중검정 보정: 경력 구간 항(개념 6개 × 미들·시니어 = 12개 검정)에만 Holm 보정을 적용
+band_terms = lr["항"].isin(names[:2])
+lr["p_holm"] = np.nan
+lr.loc[band_terms, "p_holm"] = holm(lr.loc[band_terms, "p"])
+say("  다중검정 보정(Holm, 경력 구간 항 12개): " + ", ".join(
+    f"{r['개념']}·{r['항'].split('(')[0]} {r['p_holm']:.3f}" for _, r in lr[band_terms].iterrows()))
 lr.round(4).to_csv(OUT / "4_logit_concepts.csv", index=False, encoding="utf-8-sig")
 
 fig, ax = plt.subplots(figsize=(9, 5.2))
@@ -248,8 +270,8 @@ for j, (term, b) in enumerate([(names[0], "미들"), (names[1], "시니어")]):
     ax.hlines(yy, s["CI_하한"], s["CI_상한"], color=BAND_C[b], linewidth=2)
     ax.scatter(s["오즈비"], yy, s=60, color=BAND_C[b], edgecolor=SURFACE, linewidth=2, zorder=3, label=f"{b} vs 신입·주니어")
     for yi, (k, rr) in zip(yy, s.iterrows()):
-        if rr["p"] < 0.05:
-            ax.text(rr["CI_상한"] * 1.08, yi, "*" if rr["p"] >= 0.01 else "**", va="center", color=INK, fontsize=11)
+        if rr["p_holm"] < 0.05:  # 별표는 Holm 보정 p 기준
+            ax.text(rr["CI_상한"] * 1.08, yi, "*" if rr["p_holm"] >= 0.01 else "**", va="center", color=INK, fontsize=11)
 ax.axvline(1, color=INK2, linewidth=0.9)
 ax.set_xscale("log")
 ax.set_xticks([0.25, 0.5, 1, 2, 4, 8], ["0.25", "0.5", "1", "2", "4", "8"])
@@ -259,7 +281,7 @@ ax.xaxis.grid(True, color=GRID, linewidth=0.8)
 ax.set_axisbelow(True)
 ax.set_xlabel("오즈비 (로그 척도, 직군 통제) · 1보다 크면 신입·주니어보다 더 많이 언급")
 ax.legend(loc="lower right", frameon=False, fontsize=9)
-ax.set_title("경력 구간에 따른 역량 개념 언급 오즈비 (95% CI, * p<0.05, ** p<0.01)", loc="left", color=INK, fontsize=12.5)
+ax.set_title("경력 구간에 따른 역량 개념 언급 오즈비 (95% CI, Holm 보정 * p<0.05, ** p<0.01)", loc="left", color=INK, fontsize=12.5)
 fig.tight_layout()
 fig.savefig(OUT / "fig4_logit_odds_ratios.png", dpi=160)
 plt.close(fig)
